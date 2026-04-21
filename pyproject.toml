@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gmail-invoice-assistant"
+version = "0.1.0"
+description = "Gmail invoice and due-date assistant"
+readme = "README.md"
+requires-python = ">=3.9"
+authors = [{ name = "Gmail Invoice Assistant" }]
+dependencies = [
+  "google-api-python-client>=2.127.0",
+  "google-auth-oauthlib>=1.2.0",
+  "google-auth-httplib2>=0.2.0",
+  "streamlit>=1.37.0",
+  "pandas>=2.2.0",
+  "pypdf>=4.2.0",
+  "python-dotenv>=1.0.1"
+]
+
+[project.scripts]
+gia = "gmail_invoice_assistant.cli:main"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
