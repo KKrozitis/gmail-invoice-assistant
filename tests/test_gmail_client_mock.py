@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import base64
+import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from gmail_invoice_assistant.config import AppConfig
 from gmail_invoice_assistant.gmail_client import GmailClient
@@ -132,6 +135,90 @@ class GmailClientTests(unittest.TestCase):
 
         profile = self.client.get_profile_email()
         self.assertEqual(profile, "me@example.com")
+
+    def test_refresh_error_falls_back_to_browser_auth(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            token_path = root / ".secrets" / "token.json"
+            token_path.parent.mkdir(parents=True, exist_ok=True)
+            token_path.write_text('{"token":"stale"}', encoding="utf-8")
+
+            credentials_path = root / "credentials.json"
+            credentials_path.write_text('{"installed":{}}', encoding="utf-8")
+
+            config = AppConfig(
+                root_dir=root,
+                credentials_file=Path("credentials.json"),
+                token_file=Path(".secrets/token.json"),
+                sqlite_path=Path("data/invoices.db"),
+                csv_path=Path("data/invoices.csv"),
+                timezone="Europe/Riga",
+                lookback_days=90,
+                due_soon_days=7,
+                sync_time="03:00",
+                reminder_email=None,
+                query_keywords=["invoice"],
+                log_level="INFO",
+            )
+
+            client = GmailClient(config)
+
+            class FakeRefreshError(Exception):
+                pass
+
+            class ExpiredCredentials:
+                valid = False
+                expired = True
+                refresh_token = "refresh-token"
+
+                @classmethod
+                def from_authorized_user_file(cls, path: str, scopes: list[str]):
+                    return cls()
+
+                def refresh(self, request) -> None:
+                    raise FakeRefreshError("token revoked")
+
+                def to_json(self) -> str:
+                    return '{"token":"stale"}'
+
+            class FreshCredentials:
+                valid = True
+                expired = False
+                refresh_token = "refresh-token"
+
+                def to_json(self) -> str:
+                    return '{"token":"fresh"}'
+
+            fresh_credentials = FreshCredentials()
+
+            class FakeInstalledAppFlow:
+                @classmethod
+                def from_client_secrets_file(cls, path: str, scopes: list[str]):
+                    return cls()
+
+                def run_local_server(self, port: int = 0):
+                    return fresh_credentials
+
+            built: dict[str, object] = {}
+
+            def fake_build(name: str, version: str, credentials, cache_discovery: bool = False):
+                built["credentials"] = credentials
+                return "fake-service"
+
+            fake_modules = {
+                "google.auth.exceptions": SimpleNamespace(RefreshError=FakeRefreshError),
+                "google.auth.transport.requests": SimpleNamespace(Request=object),
+                "google.oauth2.credentials": SimpleNamespace(Credentials=ExpiredCredentials),
+                "google_auth_oauthlib.flow": SimpleNamespace(InstalledAppFlow=FakeInstalledAppFlow),
+                "googleapiclient.discovery": SimpleNamespace(build=fake_build),
+            }
+
+            with patch.dict("sys.modules", fake_modules):
+                service = client._get_service()
+
+            self.assertEqual(service, "fake-service")
+            self.assertIs(built["credentials"], fresh_credentials)
+            self.assertEqual(token_path.read_text(encoding="utf-8"), '{"token":"fresh"}')
 
 
 if __name__ == "__main__":

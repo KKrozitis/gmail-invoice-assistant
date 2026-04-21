@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 from .config import AppConfig
-from .gmail_client import GmailClient
+from .gmail_client import GmailClient, GmailClientError
 from .logging_utils import configure_logging
 from .notifier import ReminderNotifier
 from .storage import Storage
@@ -53,29 +53,33 @@ def main(argv: list[str] | None = None) -> int:
 
     gmail_client = GmailClient(config)
 
-    if args.command == "sync":
-        service = InvoiceSyncService(config, storage, gmail_client)
-        result = service.sync(lookback_days_override=args.lookback_days)
-        print(
-            "sync completed "
-            f"processed={result.processed} inserted={result.inserted} "
-            f"updated={result.updated} skipped={result.skipped} failed={result.failed}"
-        )
-        print(f"query={result.query}")
-        print(f"csv={config.csv_full_path}")
-        return 0
-
-    if args.command == "notify":
-        notifier = ReminderNotifier(config, storage, gmail_client)
-        result = notifier.send_due_digest()
-        if result.sent:
+    try:
+        if args.command == "sync":
+            service = InvoiceSyncService(config, storage, gmail_client)
+            result = service.sync(lookback_days_override=args.lookback_days)
             print(
-                "notification sent "
-                f"to={result.recipient} overdue={result.overdue_count} upcoming={result.upcoming_count}"
+                "sync completed "
+                f"processed={result.processed} inserted={result.inserted} "
+                f"updated={result.updated} skipped={result.skipped} failed={result.failed}"
             )
-        else:
-            print(f"notification skipped reason={result.reason}")
-        return 0
+            print(f"query={result.query}")
+            print(f"csv={config.csv_full_path}")
+            return 0
+
+        if args.command == "notify":
+            notifier = ReminderNotifier(config, storage, gmail_client)
+            result = notifier.send_due_digest()
+            if result.sent:
+                print(
+                    "notification sent "
+                    f"to={result.recipient} overdue={result.overdue_count} upcoming={result.upcoming_count}"
+                )
+            else:
+                print(f"notification skipped reason={result.reason}")
+            return 0
+    except GmailClientError as exc:
+        print(f"Gmail error: {exc}", file=sys.stderr)
+        return 1
 
     parser.print_help()
     return 1

@@ -148,6 +148,7 @@ class GmailClient:
             return self._service
 
         try:
+            from google.auth.exceptions import RefreshError
             from google.auth.transport.requests import Request
             from google.oauth2.credentials import Credentials
             from google_auth_oauthlib.flow import InstalledAppFlow
@@ -166,8 +167,14 @@ class GmailClient:
 
         if not credentials or not credentials.valid:
             if credentials and credentials.expired and credentials.refresh_token:
-                credentials.refresh(Request())
-            else:
+                try:
+                    credentials.refresh(Request())
+                except RefreshError as exc:
+                    LOGGER.warning("gmail_token_refresh_failed token=%s error=%s", token_path, exc)
+                    credentials = None
+                    self._delete_token_file(token_path)
+
+            if not credentials or not credentials.valid:
                 if not credentials_path.exists():
                     raise GmailClientError(
                         f"Missing OAuth client file: {credentials_path}. "
@@ -176,16 +183,29 @@ class GmailClient:
                 flow = InstalledAppFlow.from_client_secrets_file(str(credentials_path), GMAIL_SCOPES)
                 credentials = flow.run_local_server(port=0)
 
-            token_path.parent.mkdir(parents=True, exist_ok=True)
-            token_path.write_text(credentials.to_json(), encoding="utf-8")
-            try:
-                os.chmod(token_path, 0o600)
-            except OSError:
-                # File permission hardening best effort across platforms.
-                pass
+            self._save_token(token_path, credentials)
 
         self._service = build("gmail", "v1", credentials=credentials, cache_discovery=False)
         return self._service
+
+    @staticmethod
+    def _save_token(token_path, credentials) -> None:
+        token_path.parent.mkdir(parents=True, exist_ok=True)
+        token_path.write_text(credentials.to_json(), encoding="utf-8")
+        try:
+            os.chmod(token_path, 0o600)
+        except OSError:
+            # File permission hardening best effort across platforms.
+            pass
+
+    @staticmethod
+    def _delete_token_file(token_path) -> None:
+        try:
+            token_path.unlink()
+        except FileNotFoundError:
+            return
+        except OSError:
+            LOGGER.warning("gmail_token_delete_failed token=%s", token_path)
 
     def _collect_parts(
         self,
